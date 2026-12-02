@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tablero | MonitorTemperatura</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: "Segoe UI", Arial, sans-serif;
+      color: #17212b;
+      background: #f1f5f8;
+    }
+
+    * { box-sizing: border-box; }
+
+    body { margin: 0; padding: 32px 18px; }
+
+    main { max-width: 960px; margin: 0 auto; }
+
+    header { margin-bottom: 24px; }
+
+    h1 { margin: 0 0 8px; font-size: clamp(1.7rem, 4vw, 2.4rem); }
+
+    header p { margin: 0; color: #536273; }
+
+    .card {
+      margin: 18px 0;
+      padding: 22px;
+      border: 1px solid #dce4ea;
+      border-radius: 14px;
+      background: #fff;
+      box-shadow: 0 4px 16px #17212b0a;
+    }
+
+    form {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 16px;
+      align-items: end;
+    }
+
+    label { display: grid; gap: 7px; font-weight: 600; }
+
+    input, select, button {
+      min-height: 42px;
+      padding: 9px 11px;
+      border: 1px solid #bdc9d3;
+      border-radius: 8px;
+      font: inherit;
+    }
+
+    button {
+      border: 0;
+      color: #fff;
+      background: #145da0;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    button:hover { background: #104c82; }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .toolbar label { display: flex; gap: 9px; align-items: center; }
+
+    .toolbar input { min-height: auto; }
+
+    .bars { display: grid; gap: 15px; }
+
+    .bar-row {
+      display: grid;
+      grid-template-columns: minmax(105px, 145px) 1fr 75px;
+      gap: 12px;
+      align-items: center;
+    }
+
+    .bar-track { height: 20px; overflow: hidden; border-radius: 99px; background: #e8eef2; }
+
+    .bar-fill {
+      height: 100%;
+      min-width: 0;
+      border-radius: inherit;
+      background: #21865b;
+      transition: width 180ms ease;
+    }
+
+    .bar-fill.alert { background: #c33b36; }
+
+    .bar-value { color: #536273; text-align: right; font-variant-numeric: tabular-nums; }
+
+    .table-wrap { overflow-x: auto; }
+
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+
+    th, td { padding: 11px 9px; border-bottom: 1px solid #e5ebef; }
+
+    th { color: #536273; font-size: .9rem; }
+
+    .status { font-weight: 700; }
+
+    .status.alert { color: #b42318; }
+
+    .status.normal { color: #167447; }
+
+    .empty { color: #657587; text-align: center; padding: 24px 8px; }
+
+    #mensaje { min-height: 1.4em; margin: 12px 0 0; color: #b42318; }
+
+    @media (max-width: 520px) {
+      body { padding: 20px 12px; }
+      .card { padding: 16px; }
+      .bar-row { grid-template-columns: 105px 1fr 68px; gap: 8px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Monitor de Temperatura</h1>
+      <p>PIAD-530 · Se genera una alerta desde 25,0 °C inclusive.</p>
+    </header>
+
+    <section class="card" aria-labelledby="registro-titulo">
+      <h2 id="registro-titulo">Registrar lectura</h2>
+      <form id="formulario">
+        <label for="zona">Zona
+          <select id="zona" name="zona">
+            <option>Recepción</option>
+            <option>Almacenamiento</option>
+            <option>Despacho</option>
+          </select>
+        </label>
+        <label for="temperatura">Temperatura (°C)
+          <input id="temperatura" name="temperatura" type="number" step="0.1"
+                 min="-50" max="100" placeholder="Ingresa la temperatura" required>
+        </label>
+        <button type="submit">Guardar lectura</button>
+      </form>
+      <p id="mensaje" role="alert" aria-live="polite"></p>
+    </section>
+
+    <section class="card" aria-labelledby="grafico-titulo">
+      <h2 id="grafico-titulo">Temperatura promedio por zona</h2>
+      <div id="grafico" class="bars" aria-live="polite"></div>
+    </section>
+
+    <section class="card" aria-labelledby="historial-titulo">
+      <div class="toolbar">
+        <h2 id="historial-titulo">Historial</h2>
+        <label><input id="solo-alertas" type="checkbox"> Solo alertas</label>
+        <button id="exportar" type="button">Exportar historial CSV</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Fecha y hora</th><th>Zona</th><th>Temperatura</th><th>Estado</th></tr>
+          </thead>
+          <tbody id="historial"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    "use strict";
+
+    const UMBRAL_ALERTA = 25.0;
+    const zonas = ["Recepción", "Almacenamiento", "Despacho"];
+    const lecturas = [];
+    const formulario = document.querySelector("#formulario");
+    const entradaTemperatura = document.querySelector("#temperatura");
+    const mensaje = document.querySelector("#mensaje");
+    const historial = document.querySelector("#historial");
+    const grafico = document.querySelector("#grafico");
+    const soloAlertas = document.querySelector("#solo-alertas");
+
+    function actualizarHistorial() {
+      historial.replaceChildren();
+      const visibles = soloAlertas.checked
+        ? lecturas.filter((lectura) => lectura.estado === "ALERTA")
+        : lecturas;
+
+      if (visibles.length === 0) {
+        const fila = document.createElement("tr");
+        const celda = document.createElement("td");
+        celda.colSpan = 4;
+        celda.className = "empty";
+        celda.textContent = lecturas.length === 0
+          ? "Aún no hay lecturas registradas."
+          : "No hay alertas en el historial.";
+        fila.append(celda);
+        historial.append(fila);
+      } else {
+        visibles.slice().reverse().forEach((lectura) => {
+          const fila = document.createElement("tr");
+          [
+            lectura.fecha,
+            lectura.zona,
+            `${lectura.temperatura.toFixed(1)} °C`,
+            lectura.estado,
+          ].forEach((valor, indice) => {
+            const celda = document.createElement("td");
+            celda.textContent = valor;
+            if (indice === 3) {
+              celda.className = `status ${lectura.estado === "ALERTA" ? "alert" : "normal"}`;
+            }
+            fila.append(celda);
+          });
+          historial.append(fila);
+        });
+      }
+
+      actualizarGrafico();
+    }
+
+    function actualizarGrafico() {
+      grafico.replaceChildren();
+      const promedios = zonas.map((zona) => {
+        const lecturasZona = lecturas.filter((lectura) => lectura.zona === zona);
+        const promedio = lecturasZona.length
+          ? lecturasZona.reduce((suma, lectura) => suma + lectura.temperatura, 0) / lecturasZona.length
+          : 0;
+        return { zona, promedio, cantidad: lecturasZona.length };
+      });
+      const maximo = Math.max(UMBRAL_ALERTA, ...promedios.map((dato) => dato.promedio));
+
+      promedios.forEach(({ zona, promedio, cantidad }) => {
+        const fila = document.createElement("div");
+        fila.className = "bar-row";
+        const nombre = document.createElement("span");
+        nombre.textContent = zona;
+        const pista = document.createElement("div");
+        pista.className = "bar-track";
+        pista.setAttribute("role", "img");
+        pista.setAttribute(
+          "aria-label",
+          `${zona}: ${cantidad ? `${promedio.toFixed(1)} grados Celsius promedio` : "sin lecturas"}`
+        );
+        const barra = document.createElement("div");
+        barra.className = `bar-fill${promedio >= UMBRAL_ALERTA && cantidad ? " alert" : ""}`;
+        barra.style.width = `${cantidad ? Math.min((promedio / maximo) * 100, 100) : 0}%`;
+        pista.append(barra);
+        const valor = document.createElement("span");
+        valor.className = "bar-value";
+        valor.textContent = cantidad ? `${promedio.toFixed(1)} °C` : "—";
+        fila.append(nombre, pista, valor);
+        grafico.append(fila);
+      });
+    }
+
+    formulario.addEventListener("submit", (evento) => {
+      evento.preventDefault();
+      mensaje.textContent = "";
+      if (entradaTemperatura.value.trim() === "") {
+        entradaTemperatura.setCustomValidity("Ingresa una temperatura para continuar.");
+        entradaTemperatura.reportValidity();
+        mensaje.textContent = "La temperatura no puede estar vacía.";
+        return;
+      }
+      entradaTemperatura.setCustomValidity("");
+      if (!entradaTemperatura.reportValidity()) return;
+
+      const temperatura = Number(entradaTemperatura.value);
+      lecturas.push({
+        fecha: new Date().toLocaleString("es-MX"),
+        zona: document.querySelector("#zona").value,
+        temperatura,
+        estado: temperatura >= UMBRAL_ALERTA ? "ALERTA" : "NORMAL",
+      });
+      entradaTemperatura.value = "";
+      actualizarHistorial();
+    });
+
+    entradaTemperatura.addEventListener("input", () => entradaTemperatura.setCustomValidity(""));
+    soloAlertas.addEventListener("change", actualizarHistorial);
+
+    document.querySelector("#exportar").addEventListener("click", () => {
+      const escapar = (valor) => `"${String(valor).replaceAll('"', '""')}"`;
+      const filas = [
+        ["Fecha y hora", "Zona", "Temperatura (°C)", "Estado"],
+        ...lecturas.map((lectura) => [
+          lectura.fecha,
+          lectura.zona,
+          lectura.temperatura.toFixed(1),
+          lectura.estado,
+        ]),
+      ];
+      const csv = `\uFEFF${filas.map((fila) => fila.map(escapar).join(",")).join("\r\n")}`;
+      const enlace = document.createElement("a");
+      enlace.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+      enlace.download = "historial_temperatura.csv";
+      enlace.click();
+      URL.revokeObjectURL(enlace.href);
+    });
+
+    actualizarHistorial();
+  </script>
+</body>
+</html>
